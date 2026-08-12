@@ -33,4 +33,3 @@ cp config.example.toml ~/.config/oversea-demand-mining/config.toml
 python3 scripts/check_deps.py
 python3 -m unittest discover -s tests -v
 ```
-
