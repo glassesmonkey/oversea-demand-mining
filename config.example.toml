@@ -1,0 +1,26 @@
+# oversea-demand-mining 配置模板
+#
+# 用法：把本文件复制到 ~/.config/oversea-demand-mining/config.toml 后填入真实值。
+#   mkdir -p ~/.config/oversea-demand-mining
+#   cp config.example.toml ~/.config/oversea-demand-mining/config.toml
+# 也可用环境变量 OVERSEA_DEMAND_CONFIG 指向别处的配置文件。
+#
+# 安全：真实 config.toml 放在 skill 包外（~/.config 下），不进任何 git 仓库。
+# 任何脚本都不会把下面的值打印到 stdout/日志。
+
+# 哥飞版 KD MCP token（Web.Cafe）。kd.py 需要。
+# 形如 wc_mcp_xxxxxxxx，从 https://seo.web.cafe/kd/mcp 获取。
+web_cafe_kd_token = "REPLACE_WITH_WC_MCP_TOKEN"
+
+# CapSolver API key。capsolver.py / captcha.py 需要（只在解 Turnstile/reCAPTCHA 时用）。
+# 没有验证码需求可留空。
+capsolver_api_key = ""
+
+# 可选：CapSolver 端点覆盖，默认 https://api.capsolver.com
+# capsolver_api_base = "https://api.capsolver.com"
+
+# 可选：出海网络代理。留空则直连；网络首次超时后脚本可回退到此代理重试。
+# proxy_server = "http://127.0.0.1:7890"
+
+# 可选：CDP 端口，默认 9222。连的是用户已登录的真实 Chrome。
+# cdp_port = 9222
