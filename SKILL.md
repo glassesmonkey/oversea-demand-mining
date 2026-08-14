@@ -1,6 +1,6 @@
 ---
 name: oversea-demand-mining
-description: 海外需求挖掘的数据采集、域名事实重筛与收入量级估算工具箱。提供 Similarweb 词量/词族、单词概览（月量/SW-KD/CPC/零点击/SERP）、Stripe/LemonSqueezy/Paddle 托管收银台入站流量、批量域名 title/description/H1/CTA/pricing 补证据与覆盖率台账、竞品流量体检、哥飞 KD、Freelancer/Guru/PeoplePerHour 付费任务、AdSense 收入换算、CDP 后台标签页和反爬降级。用户提供收银台入站榜或大量陌生域名，要求识别网站卖什么、重筛未知站、区分结账访问与真实付款，或要求抓关键词/任务/流量并估算收入时必须使用。只提供事实、区间和未决状态，不含评分表、立项门槛与 go/no-go 裁决。
+description: 海外需求挖掘的数据采集、域名事实重筛与收入量级估算工具箱。提供 Similarweb 词量/词族、单词概览（月量/SW-KD/CPC/零点击/SERP）、Stripe/LemonSqueezy/Paddle 托管收银台入站流量、批量域名 title/description/H1/CTA/pricing 补证据与覆盖率台账、数千域名单任务自动分块/断点续跑/模型粗分类台账、竞品流量体检、哥飞 KD、付费任务、AdSense 收入换算、CDP 后台标签页和反爬降级。用户提供收银台入站榜或大量陌生域名，要求识别网站卖什么、重筛未知站、区分结账访问与真实付款，或要求抓关键词/任务/流量并估算收入时必须使用。只提供事实、区间和未决状态，不含评分表、立项门槛与 go/no-go 裁决。
 metadata:
   requires:
     python: ">=3.11"
@@ -42,6 +42,7 @@ cp "$DEMAND_SKILL_DIR/config.example.toml" ~/.config/oversea-demand-mining/confi
 | 单词**月量/SW-KD/CPC/SERP成分/头部占位者** | `sw_overview.py` | ✅ 需登录态 Similarweb |
 | **谁把用户送到托管结账页**（收银台入站名单）/ 竞品入站体检 | `sw_referrals.py` | ✅ 需登录态 Similarweb |
 | 收银台榜/域名清单的 **title/description/H1 重筛 + 覆盖率台账** | `enrich_domains.py` | 默认 ❌；`--cdp-fallback` 时 ✅ |
+| 数百至数千域名的**分块、续跑、模型粗分类台账和最终合并** | `domain_pipeline.py` | HTTP 阶段 ❌；浏览器队列 ✅ |
 | 关键词**难度 + 前十盘面** | `kd.py` | ❌ |
 | 外包平台**付费任务**（主力信源） | `freelancer.py` | ❌ 公开 API |
 | 买家**历史花费**证据 | `guru_pph.py --guru-pages` | ✅ |
@@ -71,6 +72,15 @@ python3 sw_referrals.py lemonsqueezy.com --out ./ref      # 谁把用户送到�
 python3 enrich_domains.py ~/Downloads/domains.txt --out ./enriched.json # HTTP 元信息全量重筛
 python3 enrich_domains.py ./ref/checkout_stripe_com_referrals.json \
   --signal-type hosted_checkout_referral_traffic --cdp-fallback --out ./enriched.json
+python3 domain_pipeline.py run ~/Downloads/stripcheckout.txt --run-dir ./runs/stripe \
+  --signal-type hosted_checkout_referral_traffic --chunk-size 50  # 初始化/继续，已完成批次不重跑
+python3 domain_pipeline.py run ~/Downloads/stripcheckout.txt --run-dir ./runs/stripe \
+  --cdp-fallback --browser-limit 50 --max-browser-attempts 2 # 新运行锁定上限；异常落盘重试
+python3 domain_pipeline.py next ./runs/stripe --out /tmp/review-task.json # 只取下一个紧凑批次
+python3 domain_pipeline.py accept ./runs/stripe /tmp/review-result.json   # 校验后原子落盘
+python3 domain_pipeline.py status ./runs/stripe          # 跨会话/压缩后读取真实进度
+python3 domain_pipeline.py check ./runs/stripe           # 未完成退出 1，台账损坏退出 2
+python3 domain_pipeline.py export ./runs/stripe --out ./stripe-final.json # 未完成时拒绝导出
 python3 guru_pph.py --guru-pages 13 --out ./raw           # Guru 全量（含买家花费）
 python3 guru_pph.py --pph-paths "" "?page=2" --out ./raw  # PeoplePerHour
 python3 captcha.py --url https://site.com/login           # 只检测，不花钱
@@ -104,6 +114,12 @@ SaaS 关键词月量；候选仍需单独通过预算门和搜索需求门。
 title/description/H1，信息不足再加 `--cdp-fallback`。仍无法判断时保留为
 `manual_review`，不能淘汰。只有 `valid_unique == records_out` 且 `silent_drop == 0` 时，
 才能声称完成全量粗筛。详见 `references/domain-enrichment.md`。
+
+当输入达到数百或数千站，**不要让用户手动拆表，也不要用多个独立会话各自记进度**。
+用一个主任务运行 `domain_pipeline.py`：完整输入只初始化一次，默认每 50 站生成一个不可变
+批次；HTTP、浏览器补采和模型事实粗分类分别原子落盘。会话压缩或进程中断后重跑同一
+`run` 命令，脚本按输入 SHA-256 验证来源并只继续缺失项。模型每次只读取 `next` 返回的
+一个批次，并用 `accept` 写回；最终以 `check` 为完成信号，不以对话记忆或口头进度为准。
 
 ## 已知坑速查
 

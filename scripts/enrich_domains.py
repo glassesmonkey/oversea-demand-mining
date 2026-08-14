@@ -299,6 +299,12 @@ def _host_is_public(host):
     return True
 
 
+def browser_url_is_public(url, host_checker=_host_is_public):
+    """CDP 也拒绝被公开站重定向到 localhost/私网或非 HTTP(S) scheme。"""
+    parsed = urllib.parse.urlsplit(str(url or ""))
+    return parsed.scheme in {"http", "https"} and bool(parsed.hostname) and host_checker(parsed.hostname)
+
+
 class SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         host = urllib.parse.urlsplit(newurl).hostname
@@ -394,12 +400,10 @@ BROWSER_EXTRACT = r"""(()=>{
 })()"""
 
 
-def apply_browser_fallback(records, limit=0):
-    pending = [r for r in records if r.get("evidence_status") != "metadata_clear"]
-    if limit > 0:
-        pending = pending[:limit]
-    if not pending:
-        return records
+def iter_browser_fallback(records):
+    """用一个后台标签页逐条补采，并在每条完成后立即 yield，便于上层原子落盘。"""
+    if not records:
+        return
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from cdp import Tab
 
@@ -407,12 +411,15 @@ def apply_browser_fallback(records, limit=0):
     try:
         tab = Tab("about:blank", wait_after_create=1)
         tab.enable()
-        for index, record in enumerate(pending, 1):
+        for index, record in enumerate(records, 1):
             url = record.get("final_url") or f"https://{record['domain']}/"
-            print(f"  browser {index}/{len(pending)} {record['domain']}", file=sys.stderr)
+            print(f"  browser {index}/{len(records)} {record['domain']}", file=sys.stderr)
             try:
                 tab.goto("about:blank", wait=0.8)
                 tab.goto(url, wait=3)
+                current_url = tab.js("location.href", timeout=10)
+                if not browser_url_is_public(current_url):
+                    raise RuntimeError("unsafe or unresolved browser navigation target")
                 meta = tab.js(BROWSER_EXTRACT, timeout=30)
                 if not isinstance(meta, dict) or meta.get("__error__"):
                     raise RuntimeError(str(meta)[:300])
@@ -428,9 +435,20 @@ def apply_browser_fallback(records, limit=0):
                 record["browser_checked"] = True
                 record["evidence_status"] = "manual_review"
                 record["browser_error"] = str(exc)[:300]
+            yield record
     finally:
         if tab:
             tab.close()
+
+
+def apply_browser_fallback(records, limit=0):
+    pending = [r for r in records if r.get("evidence_status") != "metadata_clear"]
+    if limit > 0:
+        pending = pending[:limit]
+    if not pending:
+        return records
+    for _record in iter_browser_fallback(pending):
+        pass
     return records
 
 

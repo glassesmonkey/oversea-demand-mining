@@ -61,6 +61,13 @@ class InputCoverageRegression(unittest.TestCase):
 
 
 class MetadataRegression(unittest.TestCase):
+    def test_browser_navigation_rejects_private_or_non_http_targets(self):
+        checker = lambda host: host == "public.example"  # noqa: E731
+        self.assertTrue(enrich_domains.browser_url_is_public("https://public.example/path", checker))
+        self.assertFalse(enrich_domains.browser_url_is_public("http://127.0.0.1/admin", checker))
+        self.assertFalse(enrich_domains.browser_url_is_public("file:///etc/passwd", checker))
+        self.assertFalse(enrich_domains.browser_url_is_public("chrome-error://chromewebdata/", checker))
+
     def test_title_description_h1_and_pricing_are_extracted(self):
         html = """
         <html><head>

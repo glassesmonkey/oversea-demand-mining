@@ -18,6 +18,12 @@
       "prompt": "一份 LemonSqueezy/Paddle 入站榜里既有我认识的大站，也有几百个陌生域名。请说明如何低成本重筛，title/description 什么时候够、什么时候必须访问，并给出可审计输出字段。不要把榜单排名直接当收入。",
       "expected_output": "世界知识只作快捷分类；陌生站逐层补证据；未决保留；输出支付语义和覆盖率字段；不越界裁决。",
       "files": []
+    },
+    {
+      "id": 4,
+      "prompt": "我会一次给你 3000 个 Stripe checkout 入站网站。不要让我手动切表，也不要建议多个独立会话各筛一份。请给出并执行一个主任务可中断续跑的方案：每次模型只看小批次，HTTP 和浏览器失败队列可恢复，所有域名最终可机械证明不重不漏；不要做 go/no-go。",
+      "expected_output": "使用 domain_pipeline.py 的 run/next/accept/check/export；输入哈希、浏览器尝试上限和不可变批次防漂移；HTTP/浏览器/模型结果逐批原子落盘；逐域错误与 CDP 会话级失败分别留痕，原队列可恢复；最终 workflow_complete 且 silent_drop=0。",
+      "files": []
     }
   ]
 }
