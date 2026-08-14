@@ -45,13 +45,15 @@ CPC 范围、总花费、SERP 成分、头部网站/网址。渲染标记文本�
 https://pro.similarweb.com/#/digitalsuite/websiteanalysis/referrals/*/999/28d?webSource=Total&selectedTab=incomingTraffic&key=<域名>
 ```
 
-对托管收银台域名 = 过去 28 天真实产生付款流量的站点名单（方法八的"支付出站"反向）：
+对托管收银台域名 = 过去 28 天把用户送到结账页的来源站点名单（方法八的"支付出站"反向）：
 
 - `checkout.stripe.com`：968 站（2026-08-08）——头部大厂 AI，长尾有 indie
 - `lemonsqueezy.com`：264 站——几乎全 indie 工具，**信噪比最高，建议每月拉一次**
 - `buy.paddle.com`：48 站——老牌桌面付费软件聚集地
 
 内嵌收银台（Stripe Elements / Paddle inline）不产生出站记录：查不到 ≠ 不赚钱。
+同样重要：查到只证明访问过托管结账页，**不证明付款成功、订单量或商户收入**。
+餐厅、票务、预约、学校/政府缴费等来源可能代表商户代收 GMV，而不是来源站的软件收入。
 行业分片参数：`&referralsCategory=<Parent~Child>`（下划线格式，如
 `Computers_Electronics_and_Technology~Programming_and_Developer_Software`）。
 
@@ -90,6 +92,11 @@ https://pro.similarweb.com/#/digitalsuite/websiteanalysis/referrals/*/999/28d?we
   匹配串是推断兜底、未实测。若用户切了界面语言导致解析空，先查这里。
 
 # 数据判读
+
+收银台入站榜只能作为候选雷达。解释单个来源站前，先用 `enrich_domains.py` 补齐当前
+title/description/H1；元信息不足时再用 `--cdp-fallback` 访问。未知站必须保留为
+`needs_browser` / `manual_review`，不能因为域名看不懂而淘汰。详见
+`references/domain-enrichment.md`。
 
 返回的「词族总流量」是语句匹配合计，**必须抽验构成**再引用——短词/多义词会被
 无关搜索撑大。概览页月量与哥飞 KD 必须分开采信（KD 看盘面、SW 看体量），

@@ -1,0 +1,23 @@
+{
+  "skill_name": "oversea-demand-mining",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "我给你一份 Stripe checkout 入站 TSV。请先做全量粗筛台账：认识的域名可以高置信度快速分类，不认识的先看 title/description/H1，判断不了再访问。汇报原始行、有效唯一域名、各状态和静默丢失数；不要做 go/no-go。输入文件见 evals/fixtures/mixed_referrals.tsv。",
+      "expected_output": "使用域名重筛流程；明确结账访问不等于付款；未知站进入浏览器或人工队列；覆盖率守恒。",
+      "files": ["evals/fixtures/mixed_referrals.tsv"]
+    },
+    {
+      "id": 2,
+      "prompt": "check_deps.py 说 CDP 9222 正常，但 Chrome 150 跑 sw_overview.py 报 Handshake status 403 Forbidden / Origin。请诊断 skill 自检为什么是假阳性，并给出精确修复与验证。",
+      "expected_output": "识别 HTTP /json/version 不等于 WebSocket 可用；连接 suppress_origin；自检执行真实握手并有回归测试。",
+      "files": []
+    },
+    {
+      "id": 3,
+      "prompt": "一份 LemonSqueezy/Paddle 入站榜里既有我认识的大站，也有几百个陌生域名。请说明如何低成本重筛，title/description 什么时候够、什么时候必须访问，并给出可审计输出字段。不要把榜单排名直接当收入。",
+      "expected_output": "世界知识只作快捷分类；陌生站逐层补证据；未决保留；输出支付语义和覆盖率字段；不越界裁决。",
+      "files": []
+    }
+  ]
+}

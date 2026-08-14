@@ -1,6 +1,6 @@
 ---
 name: oversea-demand-mining
-description: 海外需求挖掘的数据采集与收入量级估算工具箱，含实战避坑指南。提供 Similarweb 词量/词族采集、单词概览指标（月量/SW-KD/CPC/零点击/SERP成分）、收银台入站名单（checkout.stripe.com/lemonsqueezy/paddle，谁在收款）与竞品入站体检、哥飞 KD 批量查询、Freelancer/Guru/PeoplePerHour 付费任务抓取、AdSense 收入量级换算（哥飞口径 UV×PV/UV×展示/PV×ECPM）、CDP 后台标签页助手，以及被反爬拦截时的分层降级策略（含 CapSolver 解 Turnstile/reCAPTCHA）。当需要抓关键词词量/难度、估算某个词或站点能带来多少广告收入、判断流量值不值这个开发量、查谁在真实收款、采集外包平台付费任务、用 CDP 复用浏览器登录态取数，或遇到 Cloudflare/人机墙拦截时使用。只做数据与换算，不含评分表、立项门槛与 go/no-go 裁决——那些属于方法论文档。
+description: 海外需求挖掘的数据采集、域名事实重筛与收入量级估算工具箱。提供 Similarweb 词量/词族、单词概览（月量/SW-KD/CPC/零点击/SERP）、Stripe/LemonSqueezy/Paddle 托管收银台入站流量、批量域名 title/description/H1/CTA/pricing 补证据与覆盖率台账、竞品流量体检、哥飞 KD、Freelancer/Guru/PeoplePerHour 付费任务、AdSense 收入换算、CDP 后台标签页和反爬降级。用户提供收银台入站榜或大量陌生域名，要求识别网站卖什么、重筛未知站、区分结账访问与真实付款，或要求抓关键词/任务/流量并估算收入时必须使用。只提供事实、区间和未决状态，不含评分表、立项门槛与 go/no-go 裁决。
 metadata:
   requires:
     python: ">=3.11"
@@ -10,7 +10,8 @@ metadata:
 # oversea-demand-mining
 
 **做什么**：把海外需求挖掘中会反复踩的坑固化成可直接跑的脚本 + 速查文档。
-覆盖两件事——「数据怎么干净地拿到、被挡了怎么办」，以及「拿到的数怎么换算成收入量级」。
+覆盖三件事——「数据怎么干净地拿到、被挡了怎么办」、「陌生域名当前卖什么、是否仍需
+人工确认」，以及「拿到的数怎么换算成收入量级」。
 
 **不做什么**：打分表、立项门槛、漏斗设计、go/no-go 裁决。
 收入估算只出**区间与量级**，"$20/月做不做"由你决定；判断标准属于方法论文档，不在本 skill。
@@ -39,7 +40,8 @@ cp "$DEMAND_SKILL_DIR/config.example.toml" ~/.config/oversea-demand-mining/confi
 | --- | --- | --- |
 | 关键词**月量/词族构成** | `sw_keywords.py` | ✅ 需登录态 Similarweb |
 | 单词**月量/SW-KD/CPC/SERP成分/头部占位者** | `sw_overview.py` | ✅ 需登录态 Similarweb |
-| **谁在收款**（收银台入站名单）/ 竞品入站体检 | `sw_referrals.py` | ✅ 需登录态 Similarweb |
+| **谁把用户送到托管结账页**（收银台入站名单）/ 竞品入站体检 | `sw_referrals.py` | ✅ 需登录态 Similarweb |
+| 收银台榜/域名清单的 **title/description/H1 重筛 + 覆盖率台账** | `enrich_domains.py` | 默认 ❌；`--cdp-fallback` 时 ✅ |
 | 关键词**难度 + 前十盘面** | `kd.py` | ❌ |
 | 外包平台**付费任务**（主力信源） | `freelancer.py` | ❌ 公开 API |
 | 买家**历史花费**证据 | `guru_pph.py --guru-pages` | ✅ |
@@ -65,7 +67,10 @@ python3 kd.py --file words.txt --out ./kd                 # 批量查并存 mark
 python3 sw_keywords.py "tech pack template" --sample 10   # 查词族总量 + 构成抽验
 python3 sw_keywords.py --file seeds.txt --out ./sw        # 批量词族
 python3 sw_overview.py "funeral program maker" --out ./ov # 单词月量/SW-KD/CPC/SERP成分
-python3 sw_referrals.py lemonsqueezy.com --out ./ref      # 收银台入站名单（谁在收款）
+python3 sw_referrals.py lemonsqueezy.com --out ./ref      # 谁把用户送到托管结账页
+python3 enrich_domains.py ~/Downloads/domains.txt --out ./enriched.json # HTTP 元信息全量重筛
+python3 enrich_domains.py ./ref/checkout_stripe_com_referrals.json \
+  --signal-type hosted_checkout_referral_traffic --cdp-fallback --out ./enriched.json
 python3 guru_pph.py --guru-pages 13 --out ./raw           # Guru 全量（含买家花费）
 python3 guru_pph.py --pph-paths "" "?page=2" --out ./raw  # PeoplePerHour
 python3 captcha.py --url https://site.com/login           # 只检测，不花钱
@@ -88,6 +93,18 @@ python3 sw_overview.py "kw" | python3 revenue_model.py --rank 2-3 --ecpm 3-5 --i
 `budget_candidate`。它不能替代方法论文的 go/no-go，也不验证 URL 内容、跨平台实体同一性或
 SaaS 关键词月量；候选仍需单独通过预算门和搜索需求门。
 
+### 收银台榜单重筛纪律
+
+托管收银台入站榜只证明用户进入过结账页，**不证明付款完成、订单数或商户收入**。
+餐厅、票务、预约、学校/政府缴费等还可能是代收 GMV。输出必须保留
+`signal_type=hosted_checkout_referral_traffic`、`payment_completion=unknown` 和
+`merchant_revenue=unknown`。
+
+认识的域名可高置信度快速分类；不认识的域名必须先用 `enrich_domains.py` 读取当前
+title/description/H1，信息不足再加 `--cdp-fallback`。仍无法判断时保留为
+`manual_review`，不能淘汰。只有 `valid_unique == records_out` 且 `silent_drop == 0` 时，
+才能声称完成全量粗筛。详见 `references/domain-enrichment.md`。
+
 ## 已知坑速查
 
 **Similarweb**（详见 `references/site-patterns/similarweb.md`）
@@ -104,6 +121,8 @@ SaaS 关键词月量；候选仍需单独通过预算门和搜索需求门。
 - 建 tab 只走 `Target.createTarget {background:true}`；HTTP `/json/new` 会前台激活（抢焦点）
 
 **数据判读**（详见 `references/data-pitfalls.md`）
+- **结账访问 ≠ 付款完成**：收银台入站榜是候选雷达；订单、收入归属和 GMV 另证
+- **未知站不能静默淘汰**：先元信息、再浏览器、最后 manual_review；全量筛选须 coverage 守恒
 - **词族污染**：短词/多义词总量会被无关搜索撑大（`tech pack` 显示 1.011M，实为 backpack/modpack）。引用前必看构成
 - **同买家重发**：同任务多贴 + 预算递减 + 时间连续 = 钓低价，按买家去重而非贴数
 - **buyer identity 为 null 时不能去重**：必须输出 `buyer_identity_unavailable`；既不能合并为同一买家，也不能计作不同买家
@@ -146,6 +165,7 @@ SaaS 关键词月量；候选仍需单独通过预算门和搜索需求门。
 | 文件 | 何时加载 |
 | --- | --- |
 | `references/data-pitfalls.md` | 拿到词量/任务数据后，判断结论前 |
+| `references/domain-enrichment.md` | 收银台入站榜或批量陌生域名需要逐站识别、重筛和覆盖率台账时 |
 | `references/revenue-estimation.md` | **任何"这个值不值得做"的问题之前**；口径、换算链、系数来源 |
 | `tests/test_revenue.py` | 改过公式或系数后跑一次（17 项，含哥飞算例回归） |
 | `references/env-pitfalls.md` | 脚本跑不动、后台任务无输出、macOS 命令缺失时 |

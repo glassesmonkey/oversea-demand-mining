@@ -58,7 +58,8 @@ def main():
     print("\n浏览器 CDP（可选，Similarweb/Guru/PPH 采集需要）:")
     try:
         import cdp
-        ok, msg = cdp.probe()
+        # 不能只看 /json/version；Chrome 150 可能 HTTP 可达但 WebSocket 因 Origin 403 失败。
+        ok, msg = cdp.probe(websocket=True)
         line(ok, f"CDP {cdp._default_port()}", msg if ok else msg + "（启动带 --remote-debugging-port 的 Chrome）")
     except Exception as e:
         line(False, "CDP 探测", str(e))

@@ -2,7 +2,12 @@
 
 海外需求挖掘的数据采集与收入量级估算 Codex skill。
 
-它提供 Similarweb 词量与词族采集、Web.Cafe KD 查询、收银台入站来源分析、Freelancer/Guru/PeoplePerHour 付费任务采集、验证码识别与分层降级，以及 AdSense 收入量级换算。
+它提供 Similarweb 词量与词族采集、Web.Cafe KD 查询、收银台入站来源分析、陌生域名
+title/description/H1 重筛与覆盖率台账、Freelancer/Guru/PeoplePerHour 付费任务采集、
+验证码识别与分层降级，以及 AdSense 收入量级换算。
+
+收银台入站只代表访问过托管结账页，不代表付款完成、订单数或商户收入；批量榜单可用
+`scripts/enrich_domains.py` 补齐当前产品事实，无法判断的域名会保留为待人工确认。
 
 完整使用说明、边界和命令见 [SKILL.md](./SKILL.md)。
 

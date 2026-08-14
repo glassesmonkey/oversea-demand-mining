@@ -29,6 +29,11 @@ except Exception:
 from websocket import create_connection  # websocket-client
 
 
+def _ws_connect(url, timeout):
+    """Chrome 150+ 会校验 WebSocket Origin；本地只读 CDP 连接不发送 Origin。"""
+    return create_connection(url, timeout=timeout, suppress_origin=True)
+
+
 def _default_port():
     if _config:
         try:
@@ -44,7 +49,7 @@ class Tab:
         self.tid = self._new_target(url)
         if wait_after_create:
             time.sleep(wait_after_create)
-        self.ws = create_connection(
+        self.ws = _ws_connect(
             f"ws://127.0.0.1:{self.port}/devtools/page/{self.tid}", timeout=120
         )
         self.msg_id = 0
@@ -57,7 +62,7 @@ class Tab:
         return v["webSocketDebuggerUrl"]
 
     def _new_target(self, url):
-        ws = create_connection(self._browser_ws(), timeout=30)
+        ws = _ws_connect(self._browser_ws(), timeout=30)
         ws.send(json.dumps({"id": 1, "method": "Target.createTarget",
                             "params": {"url": url, "background": True}}))
         try:
@@ -125,7 +130,7 @@ class Tab:
 
     def close(self):
         try:
-            ws = create_connection(self._browser_ws(), timeout=15)
+            ws = _ws_connect(self._browser_ws(), timeout=15)
             ws.send(json.dumps({"id": 1, "method": "Target.closeTarget",
                                 "params": {"targetId": self.tid}}))
             time.sleep(0.4)
@@ -138,14 +143,29 @@ class Tab:
             pass
 
 
-def probe(port=None):
-    """探测 CDP 是否可用，返回 (ok, message)。"""
+def probe(port=None, websocket=True):
+    """探测 CDP HTTP 端点及真实 WebSocket 握手，返回 (ok, message)。"""
     port = port or _default_port()
     try:
         v = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/json/version", timeout=6))
+        if websocket:
+            ws = _ws_connect(v["webSocketDebuggerUrl"], timeout=10)
+            try:
+                ws.send(json.dumps({"id": 1, "method": "Browser.getVersion"}))
+                end = time.time() + 10
+                while time.time() < end:
+                    msg = json.loads(ws.recv())
+                    if msg.get("id") == 1:
+                        if msg.get("error"):
+                            raise RuntimeError(str(msg["error"]))
+                        break
+                else:
+                    raise TimeoutError("Browser.getVersion")
+            finally:
+                ws.close()
         return True, v.get("Browser", "connected")
     except Exception as e:
-        return False, f"CDP {port} 不通：{e}"
+        return False, f"CDP {port} HTTP/WebSocket 不通：{e}"
 
 
 if __name__ == "__main__":

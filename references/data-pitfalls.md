@@ -2,6 +2,26 @@
 
 这一类坑**不报错、不拦截**，数据看着好好的，但结论是错的。比反爬墙危险。
 
+## 0. 收银台入站流量不等于付款完成
+
+`checkout.stripe.com`、`lemonsqueezy.com`、`buy.paddle.com` 的入站来源榜只证明用户从
+某来源站进入过托管结账页。它不能证明付款成功、订单数量、商户收入或收入归属；餐厅、
+票务、预约、学校/政府缴费还可能只是代收 GMV。
+
+纪律：输出固定标记 `signal_type=hosted_checkout_referral_traffic`、
+`payment_completion=unknown`、`merchant_revenue=unknown`。要判断产品收入，必须另查当前
+产品、价格、结账路径和独立用户行为。
+
+## 0.5 声称“全量筛过”前必须守恒
+
+域名、Similarweb 行业和世界知识只能做高置信度快速分类，不能把看不懂的站当作淘汰。
+对未知域名先读 title/description/H1，信息不足再访问网站；仍不能判断时保留为
+`manual_review`。
+
+只有满足 `有效唯一域名 = 已取到元信息 + 浏览器确认 + 待浏览 + 待人工确认`，并且
+`silent_drop=0` 时，才能声称完成全量粗筛。工具：`scripts/enrich_domains.py`；流程见
+`references/domain-enrichment.md`。
+
 ## 1. 词族污染：总量被多义词撑大
 
 工具返回的"词族总流量"是**语句匹配**的合计，短词/多义词会混进完全无关的搜索。

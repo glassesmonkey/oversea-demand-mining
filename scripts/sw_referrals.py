@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Similarweb 入站来源榜采集（收银台反向玩法）：谁在把用户送到付款页。
+"""Similarweb 入站来源榜采集（收银台反向玩法）：谁在把用户送到结账页。
 
-用途：对托管收银台域名拉入站来源 = 过去 28 天真实产生付款流量的站点名单。
+用途：对托管收银台域名拉入站来源 = 过去 28 天到过结账页的来源站点名单。
+这不证明支付完成、订单数量、商户收入或收入归属；餐厅/票务等还可能是代收 GMV。
 2026-08-08 观测基准：
   - checkout.stripe.com  968 站：头部是大厂 AI，长尾有 indie
   - lemonsqueezy.com     264 站：几乎全 indie 工具，信噪比最高，建议每月拉一次
@@ -20,7 +21,7 @@
 4. 「新发现/Trending」筛选 chip 点击后表格进入空状态（2026-08-08 观测）。
    别用 UI 筛选交互，一切筛选走 URL 参数。
 
-输出：进度走 stderr；数据走 stdout（JSON）。
+输出：进度走 stderr；数据走 stdout（JSON），并固定标明证据语义边界。
 
 用法：
   python3 sw_referrals.py lemonsqueezy.com
@@ -46,6 +47,21 @@ DOMAIN_RE = re.compile(
     r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
     r"(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$", re.I
 )
+
+
+def new_output(key, fetched=None):
+    """固定证据语义，避免把结账页访问误报成付款完成。"""
+    return {
+        "key": key,
+        "fetched": fetched or time.strftime("%Y-%m-%d"),
+        "signal_type": "hosted_checkout_referral_traffic",
+        "payment_completion": "unknown",
+        "merchant_revenue": "unknown",
+        "interpretation_warning": (
+            "入站流量只证明访问托管结账页；不证明付款完成、订单数或收入归属"
+        ),
+        "slices": [],
+    }
 
 
 def parse_referrals(text):
@@ -138,7 +154,7 @@ def main():
     args = ap.parse_args()
 
     tab = Tab("https://pro.similarweb.com/", wait_after_create=8)
-    out = {"key": args.domain, "fetched": time.strftime("%Y-%m-%d"), "slices": []}
+    out = new_output(args.domain)
     try:
         tab.enable()
         for cat in ([None] + args.category):
