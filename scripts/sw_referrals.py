@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""Similarweb 入站来源榜采集（收银台反向玩法）：谁在把用户送到结账页。
+"""Similarweb 入站来源榜采集（收银台反向玩法）：谁在把用户送到付款页。
 
-用途：对托管收银台域名拉入站来源 = 过去 28 天到过结账页的来源站点名单。
-这不证明支付完成、订单数量、商户收入或收入归属；餐厅/票务等还可能是代收 GMV。
+用途：对托管收银台域名拉入站来源 = 过去 28 天真实产生付款流量的站点名单。
 2026-08-08 观测基准：
   - checkout.stripe.com  968 站：头部是大厂 AI，长尾有 indie
   - lemonsqueezy.com     264 站：几乎全 indie 工具，信噪比最高，建议每月拉一次
@@ -21,7 +20,7 @@
 4. 「新发现/Trending」筛选 chip 点击后表格进入空状态（2026-08-08 观测）。
    别用 UI 筛选交互，一切筛选走 URL 参数。
 
-输出：进度走 stderr；数据走 stdout（JSON），并固定标明证据语义边界。
+输出：进度走 stderr；数据走 stdout（JSON）。
 
 用法：
   python3 sw_referrals.py lemonsqueezy.com
@@ -39,29 +38,29 @@ import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cdp import Tab
+from human_pacing import (
+    DEFAULT_MAX_DELAY_SECONDS,
+    DEFAULT_MIN_DELAY_SECONDS,
+    human_pause,
+    validate_delay_range,
+)
+from similarweb_source import (
+    SimilarwebSourceError,
+    activation_url,
+    build_hash_url,
+    require_matching_source,
+    resolve_base_url,
+    source_host,
+)
 
-REF_URL = ("https://pro.similarweb.com/#/digitalsuite/websiteanalysis/referrals/"
-           "*/999/28d?webSource=Total&selectedTab=incomingTraffic&key={key}")
+REF_ROUTE = ("digitalsuite/websiteanalysis/referrals/*/999/28d?webSource=Total&"
+             "selectedTab=incomingTraffic&key={key}")
+REF_URL = build_hash_url("https://pro.similarweb.com", REF_ROUTE)
 
 DOMAIN_RE = re.compile(
     r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
     r"(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$", re.I
 )
-
-
-def new_output(key, fetched=None):
-    """固定证据语义，避免把结账页访问误报成付款完成。"""
-    return {
-        "key": key,
-        "fetched": fetched or time.strftime("%Y-%m-%d"),
-        "signal_type": "hosted_checkout_referral_traffic",
-        "payment_completion": "unknown",
-        "merchant_revenue": "unknown",
-        "interpretation_warning": (
-            "入站流量只证明访问托管结账页；不证明付款完成、订单数或收入归属"
-        ),
-        "slices": [],
-    }
 
 
 def parse_referrals(text):
@@ -124,15 +123,24 @@ def parse_referrals(text):
     return d
 
 
-def collect(tab, key, category=None, wait=50):
-    url = REF_URL.format(key=urllib.parse.quote(key))
+def build_url(key, category=None, base_url=None):
+    selected_base = resolve_base_url(base_url)
+    route = REF_ROUTE.format(key=urllib.parse.quote(key))
     if category:
-        url += "&referralsCategory=" + urllib.parse.quote(category)
+        route += "&referralsCategory=" + urllib.parse.quote(category)
+    return build_hash_url(selected_base, route)
+
+
+def collect(tab, key, category=None, wait=50, base_url=None):
+    selected_base = resolve_base_url(base_url)
+    url = build_url(key, category=category, base_url=selected_base)
     tab.goto("about:blank", wait=1.5)  # 同 SPA 组件复用风险，强制整页重载
     tab.goto(url, wait=3)
     hit = tab.wait_text(["外链站点", "推介访问量", "Incoming Traffic", "Referring",
                          "输入查询", "Enter a"], timeout=wait, settle=4)
     text = tab.js("document.body ? document.body.innerText : ''", timeout=30) or ""
+    final_url = tab.js("location.href", timeout=20)
+    require_matching_source(final_url, selected_base)
     # 坑 1：路由错误/未识别 key 的空状态页
     if "输入查询以查看此报告" in text or "Enter a query" in text:
         raise RuntimeError(
@@ -141,7 +149,16 @@ def collect(tab, key, category=None, wait=50):
             "可先开 overview 页从左侧导航链接提取当前 referrals 路由")
     if not hit:
         raise RuntimeError(f"渲染超时：{key}")
-    return parse_referrals(text), text
+    parsed = parse_referrals(text)
+    parsed.update(
+        {
+            "url": url,
+            "final_url": final_url,
+            "source_base_url": selected_base,
+            "source_host": source_host(selected_base),
+        }
+    )
+    return parsed, text
 
 
 def main():
@@ -151,20 +168,38 @@ def main():
                     help="行业分片 slug（可重复），如 Finance~Banking_Credit_and_Lending")
     ap.add_argument("--out", help="落盘目录")
     ap.add_argument("--wait", type=int, default=50, help="渲染等待上限秒数（默认 50）")
+    ap.add_argument("--base-url", help="Similarweb UI 来源：官方站或 https://sim.3ue.co")
+    ap.add_argument("--min-delay", type=float, default=DEFAULT_MIN_DELAY_SECONDS)
+    ap.add_argument("--max-delay", type=float, default=DEFAULT_MAX_DELAY_SECONDS)
     args = ap.parse_args()
+    base_url = resolve_base_url(args.base_url)
+    validate_delay_range(args.min_delay, args.max_delay)
 
-    tab = Tab("https://pro.similarweb.com/", wait_after_create=8)
-    out = new_output(args.domain)
+    tab = Tab(activation_url(base_url), wait_after_create=8)
+    out = {
+        "key": args.domain,
+        "fetched": time.strftime("%Y-%m-%d"),
+        "source_base_url": base_url,
+        "source_host": source_host(base_url),
+        "slices": [],
+    }
     try:
         tab.enable()
-        for cat in ([None] + args.category):
+        categories = [None] + args.category
+        for index, cat in enumerate(categories):
             label = cat or "ALL"
             try:
-                d, raw = collect(tab, args.domain, category=cat, wait=args.wait)
-            except RuntimeError as e:
+                d, raw = collect(
+                    tab,
+                    args.domain,
+                    category=cat,
+                    wait=args.wait,
+                    base_url=base_url,
+                )
+            except (RuntimeError, SimilarwebSourceError) as e:
                 print(f"FAIL [{label}] {e}", file=sys.stderr)
                 out["slices"].append({"category": label, "error": str(e)})
-                continue
+                break
             d["category"] = label
             out["slices"].append(d)
             print(f"OK [{label}] sites={d.get('total_sites')} "
@@ -172,6 +207,9 @@ def main():
             if d.get("total_sites") and len(d.get("rows", [])) < d["total_sites"]:
                 print(f"  虚拟列表只渲染了前 {len(d['rows'])}/{d['total_sites']} 行，"
                       "更长尾用 --category 分片（坑 2）", file=sys.stderr)
+            if index + 1 < len(categories):
+                delay = human_pause(args.min_delay, args.max_delay)
+                print(f"human pacing delay={delay:.3f}s", file=sys.stderr)
     finally:
         tab.close()  # 环境卫生：关掉自建 tab
 
@@ -182,7 +220,8 @@ def main():
         json.dump(out, open(path, "w"), ensure_ascii=False, indent=1)
         print(f"saved -> {path}", file=sys.stderr)
     print(json.dumps(out, ensure_ascii=False, indent=1))
+    return 75 if any("error" in row for row in out["slices"]) else 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

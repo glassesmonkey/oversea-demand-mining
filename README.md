@@ -1,36 +1,27 @@
 # oversea-demand-mining
 
-海外需求挖掘的数据采集与收入量级估算 Codex skill。
+海外需求挖掘 skill：采集并保存来源词表，按 SIM 规模做粗筛，再用 SEM 补意图和完整 SERP，交付可追溯的候选建议。
 
-它提供 Similarweb 词量与词族采集、Web.Cafe KD 查询、收银台入站来源分析、陌生域名
-title/description/H1 重筛与覆盖率台账、Freelancer/Guru/PeoplePerHour 付费任务采集、
-验证码识别与分层降级，以及 AdSense 收入量级换算。
+默认分工：
 
-收银台入站只代表访问过托管结账页，不代表付款完成、订单数或商户收入；批量榜单可用
-`scripts/enrich_domains.py` 补齐当前产品事实，无法判断的域名会保留为待人工确认。
-数百至数千站的名单使用 `scripts/domain_pipeline.py`：完整输入自动分块，HTTP、浏览器复核
-和模型事实粗分类逐批原子落盘；跨会话或中断后可继续，最终机械验证不重不漏。
+**SIM 网站词表 → 本地任务粗筛 → SIM 规模门槛 → 词簇精筛 → SEM 只补意图/完整 SERP → 候选卡。**
 
-```bash
-python3 scripts/domain_pipeline.py run INPUT --run-dir ./runs/stripe \
-  --signal-type hosted_checkout_referral_traffic --chunk-size 50
-python3 scripts/domain_pipeline.py status ./runs/stripe
-python3 scripts/domain_pipeline.py next ./runs/stripe --out /tmp/review-task.json
-python3 scripts/domain_pipeline.py accept ./runs/stripe /tmp/review-result.json
-python3 scripts/domain_pipeline.py check ./runs/stripe
-```
+SIM = Similarweb（镜像 `sim.3ue.co`）；SEM = Semrush（镜像 `sem.3ue.co`）。
+SaaS 核心词以 SIM「规模」至少 3000 为硬门槛。重叠字段以 SIM 为准；SEM 不回填规模、点击量或 SW-KD。
 
-完整使用说明、边界和命令见 [SKILL.md](./SKILL.md)。
+完整边界、筛选规则和命令见 [SKILL.md](./SKILL.md)、[增长榜与关键词流水线](./references/growth-list-keyword-pipeline.md)、[筛选规则](./references/screening-rules.md)。
 
 ## 安装
 
 ```bash
 git clone https://github.com/glassesmonkey/oversea-demand-mining.git
-mkdir -p ~/.codex/skills
+mkdir -p ~/.codex/skills ~/.claude/skills ~/.grok/skills
 ln -s "$(pwd)/oversea-demand-mining" ~/.codex/skills/oversea-demand-mining
+ln -s ~/.codex/skills/oversea-demand-mining ~/.claude/skills/oversea-demand-mining
+ln -s ~/.codex/skills/oversea-demand-mining ~/.grok/skills/oversea-demand-mining
 ```
 
-也可以直接把仓库克隆到 `~/.codex/skills/oversea-demand-mining`。
+也可以直接把仓库克隆到 `~/.codex/skills/oversea-demand-mining`，再给 Claude / Grok 建同样的符号链接。
 
 ## 配置
 
@@ -41,7 +32,18 @@ mkdir -p ~/.config/oversea-demand-mining
 cp config.example.toml ~/.config/oversea-demand-mining/config.toml
 ```
 
-然后在 `~/.config/oversea-demand-mining/config.toml` 中填写 `web_cafe_kd_token`；`capsolver_api_key` 可以留空。
+然后填写 `web_cafe_kd_token`（哥飞 KD）。`capsolver_api_key` 可留空。可选 `similarweb_base_url`、`proxy_server`、`cdp_port`。
+
+## 常用入口
+
+```bash
+python3 scripts/check_deps.py
+python3 scripts/website_keywords.py --help
+python3 scripts/source_keywords.py --help
+python3 scripts/sem_keywords.py --help
+```
+
+查询结果和原始证据写到调用方研究包，不写回本仓库。
 
 ## 验证
 

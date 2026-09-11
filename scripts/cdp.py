@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""CDP 后台标签页助手：连用户已登录的真实 Chrome（默认 9222），创建 background target。
+"""CDP 标签页助手：连用户已登录的真实 Chrome（默认 9222）。
 
 坑规避（本轮实战）：
 - background:true 创建标签页，不抢用户焦点。
-- 只操作自建 tab，任务结束 close()；不碰用户已有 tab。
+- 默认只操作自建 tab，任务结束 close()。
+- 仅在用户明确授权具体 target 后，才用 ``Tab.attach_existing(target_id)``；关闭连接时不关闭该 tab。
 - 复用真实 Chrome 的登录态（Similarweb 等）——这是过 Cloudflare Managed Challenge 的主要手段。
 
 依赖：websocket-client（check_deps.py 会检测）。
@@ -18,6 +19,7 @@ import json
 import os
 import sys
 import time
+import urllib.parse
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -29,9 +31,29 @@ except Exception:
 from websocket import create_connection  # websocket-client
 
 
-def _ws_connect(url, timeout):
-    """Chrome 150+ 会校验 WebSocket Origin；本地只读 CDP 连接不发送 Origin。"""
-    return create_connection(url, timeout=timeout, suppress_origin=True)
+def close_target(target_id, port=None):
+    """Close a CDP page from the browser websocket (works even if the page ws is hung)."""
+    port = port or _default_port()
+    version = json.load(
+        urllib.request.urlopen(f"http://127.0.0.1:{port}/json/version", timeout=10)
+    )
+    ws = create_connection(version["webSocketDebuggerUrl"], timeout=10)
+    try:
+        ws.send(
+            json.dumps(
+                {
+                    "id": 1,
+                    "method": "Target.closeTarget",
+                    "params": {"targetId": str(target_id)},
+                }
+            )
+        )
+        while True:
+            message = json.loads(ws.recv())
+            if message.get("id") == 1:
+                return message
+    finally:
+        ws.close()
 
 
 def _default_port():
@@ -47,12 +69,31 @@ class Tab:
     def __init__(self, url="about:blank", port=None, connect_timeout=30, wait_after_create=0.0):
         self.port = port or _default_port()
         self.tid = self._new_target(url)
+        self.owns_target = True
         if wait_after_create:
             time.sleep(wait_after_create)
-        self.ws = _ws_connect(
-            f"ws://127.0.0.1:{self.port}/devtools/page/{self.tid}", timeout=120
-        )
+        self.ws = self._connect_page(self.tid, connect_timeout)
         self.msg_id = 0
+        self._network_response_sequence = 0
+        self._network_responses = []
+
+    @classmethod
+    def attach_existing(cls, target_id, port=None, connect_timeout=30):
+        """Attach to one explicitly authorized existing page without taking ownership.
+
+        The caller must bind the target to the expected host before any navigation.
+        ``close()`` only closes this websocket; it never closes the user's tab.
+        """
+        obj = cls.__new__(cls)
+        obj.port = port or _default_port()
+        target = obj._existing_page_target(str(target_id))
+        obj.tid = target["id"]
+        obj.owns_target = False
+        obj.ws = obj._connect_page(obj.tid, connect_timeout)
+        obj.msg_id = 0
+        obj._network_response_sequence = 0
+        obj._network_responses = []
+        return obj
 
     # ---- 连接管理 ----
     def _browser_ws(self):
@@ -62,7 +103,7 @@ class Tab:
         return v["webSocketDebuggerUrl"]
 
     def _new_target(self, url):
-        ws = _ws_connect(self._browser_ws(), timeout=30)
+        ws = create_connection(self._browser_ws(), timeout=30)
         ws.send(json.dumps({"id": 1, "method": "Target.createTarget",
                             "params": {"url": url, "background": True}}))
         try:
@@ -72,6 +113,26 @@ class Tab:
                     return m["result"]["targetId"]
         finally:
             ws.close()
+
+    def _targets(self):
+        return json.load(
+            urllib.request.urlopen(
+                f"http://127.0.0.1:{self.port}/json/list",
+                timeout=10,
+            )
+        )
+
+    def _existing_page_target(self, target_id):
+        for target in self._targets():
+            if target.get("id") == target_id and target.get("type") == "page":
+                return target
+        raise ValueError(f"CDP page target not found: {target_id}")
+
+    def _connect_page(self, target_id, connect_timeout):
+        return create_connection(
+            f"ws://127.0.0.1:{self.port}/devtools/page/{target_id}",
+            timeout=max(1, connect_timeout),
+        )
 
     # ---- 基本 CDP 调用 ----
     def send(self, method, params=None, timeout=60):
@@ -85,9 +146,65 @@ class Tab:
                 m = json.loads(self.ws.recv())
             except Exception:
                 continue
+            self._capture_network_response(m)
             if m.get("id") == mid:
                 return m
         raise TimeoutError(method)
+
+    def _capture_network_response(self, message):
+        """Keep a bounded, header-free audit of CDP Network responses."""
+        if message.get("method") != "Network.responseReceived":
+            return
+        params = message.get("params")
+        response = params.get("response") if isinstance(params, dict) else None
+        if not isinstance(response, dict):
+            return
+        self._network_response_sequence += 1
+        self._network_responses.append(
+            {
+                "sequence": self._network_response_sequence,
+                "url": str(response.get("url") or "")[:4000],
+                "status": response.get("status"),
+                "status_text": str(response.get("statusText") or "")[:200],
+                "resource_type": str(params.get("type") or "")[:100],
+                "mime_type": str(response.get("mimeType") or "")[:200],
+                "protocol": str(response.get("protocol") or "")[:100],
+            }
+        )
+        if len(self._network_responses) > 5000:
+            del self._network_responses[:-5000]
+
+    def enable_network(self):
+        """Enable response-status observation without retaining headers or bodies."""
+        return self.send("Network.enable")
+
+    def network_response_cursor(self):
+        return self._network_response_sequence
+
+    def network_responses_since(
+        self,
+        cursor,
+        *,
+        host=None,
+        path_contains=None,
+        status=None,
+    ):
+        """Return sanitized responses after a cursor, with optional filters."""
+        expected_host = str(host or "").casefold().rstrip(".")
+        results = []
+        for row in self._network_responses:
+            if row["sequence"] <= cursor:
+                continue
+            split = urllib.parse.urlsplit(row["url"])
+            observed_host = str(split.hostname or "").casefold().rstrip(".")
+            if expected_host and observed_host != expected_host:
+                continue
+            if path_contains and path_contains not in split.path:
+                continue
+            if status is not None and row.get("status") != status:
+                continue
+            results.append(dict(row))
+        return results
 
     def enable(self):
         self.send("Page.enable")
@@ -129,43 +246,29 @@ class Tab:
         return None
 
     def close(self):
-        try:
-            ws = _ws_connect(self._browser_ws(), timeout=15)
-            ws.send(json.dumps({"id": 1, "method": "Target.closeTarget",
-                                "params": {"targetId": self.tid}}))
-            time.sleep(0.4)
-            ws.close()
-        except Exception:
-            pass
+        if getattr(self, "owns_target", False):
+            try:
+                ws = create_connection(self._browser_ws(), timeout=15)
+                ws.send(json.dumps({"id": 1, "method": "Target.closeTarget",
+                                    "params": {"targetId": self.tid}}))
+                time.sleep(0.4)
+                ws.close()
+            except Exception:
+                pass
         try:
             self.ws.close()
         except Exception:
             pass
 
 
-def probe(port=None, websocket=True):
-    """探测 CDP HTTP 端点及真实 WebSocket 握手，返回 (ok, message)。"""
+def probe(port=None):
+    """探测 CDP 是否可用，返回 (ok, message)。"""
     port = port or _default_port()
     try:
         v = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/json/version", timeout=6))
-        if websocket:
-            ws = _ws_connect(v["webSocketDebuggerUrl"], timeout=10)
-            try:
-                ws.send(json.dumps({"id": 1, "method": "Browser.getVersion"}))
-                end = time.time() + 10
-                while time.time() < end:
-                    msg = json.loads(ws.recv())
-                    if msg.get("id") == 1:
-                        if msg.get("error"):
-                            raise RuntimeError(str(msg["error"]))
-                        break
-                else:
-                    raise TimeoutError("Browser.getVersion")
-            finally:
-                ws.close()
         return True, v.get("Browser", "connected")
     except Exception as e:
-        return False, f"CDP {port} HTTP/WebSocket 不通：{e}"
+        return False, f"CDP {port} 不通：{e}"
 
 
 if __name__ == "__main__":

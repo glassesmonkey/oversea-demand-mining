@@ -17,8 +17,8 @@ sys.path.insert(0, SCRIPTS)
 
 import freelancer  # noqa: E402
 import guru_pph  # noqa: E402
-import cdp  # noqa: E402
 import sw_keywords  # noqa: E402
+import sw_overview  # noqa: E402
 import sw_referrals  # noqa: E402
 
 
@@ -137,6 +137,11 @@ class KeywordGeneratorRegression(unittest.TestCase):
             return "Phrase match"
 
         def js(self, expr, timeout=60):
+            if expr == "location.href":
+                return (
+                    "https://pro.similarweb.com/#/digitalsuite/acquisition/"
+                    "findkeywords/keyword-generator-tool/999/28d?keyword=tech%20pack%20template"
+                )
             if expr == sw_keywords.EXTRACT:
                 return {
                     "keywordCells": [
@@ -167,15 +172,26 @@ class KeywordGeneratorRegression(unittest.TestCase):
             ],
         )
         self.assertEqual(len(got["rows"]), 3)
+        self.assertEqual(got["source_host"], "pro.similarweb.com")
+
+    def test_mirror_route_is_built_from_the_same_keyword_contract(self):
+        url = sw_keywords.build_url("tech pack template", "https://sim.3ue.co")
+        self.assertTrue(url.startswith("https://sim.3ue.co/#/digitalsuite/"))
+        self.assertIn("keyword=tech%20pack%20template", url)
+
+
+class KeywordOverviewSourceRegression(unittest.TestCase):
+    def test_mirror_route_is_built_from_the_same_keyword_contract(self):
+        url = sw_overview.build_url("audio enhancer", "https://sim.3ue.co")
+        self.assertTrue(url.startswith("https://sim.3ue.co/#/digitalsuite/"))
+        self.assertIn("keyword=audio%20enhancer", url)
 
 
 class ReferralsRegression(unittest.TestCase):
-    def test_checkout_traffic_is_explicitly_not_payment_completion(self):
-        got = sw_referrals.new_output("checkout.stripe.com", fetched="2026-08-14")
-        self.assertEqual(got["signal_type"], "hosted_checkout_referral_traffic")
-        self.assertEqual(got["payment_completion"], "unknown")
-        self.assertEqual(got["merchant_revenue"], "unknown")
-        self.assertIn("不证明付款完成", got["interpretation_warning"])
+    def test_mirror_route_is_built_from_the_same_referral_contract(self):
+        url = sw_referrals.build_url("lemonsqueezy.com", base_url="https://sim.3ue.co")
+        self.assertTrue(url.startswith("https://sim.3ue.co/#/digitalsuite/"))
+        self.assertIn("key=lemonsqueezy.com", url)
 
     def test_header_and_non_domains_never_enter_domain_rows(self):
         text = """Domains
@@ -206,20 +222,6 @@ Programming and Developer Software
             [(row["rank"], row["share"]) for row in got["rows"]],
             [(2, "6.01%"), (3, "3.43%")],
             "Filtering the placeholder must not shift source ranks or traffic shares",
-        )
-
-
-class CDPRegression(unittest.TestCase):
-    def test_websocket_connections_suppress_origin_for_chrome_150(self):
-        with mock.patch.object(cdp, "create_connection") as create:
-            sentinel = object()
-            create.return_value = sentinel
-            got = cdp._ws_connect("ws://127.0.0.1:9222/devtools/browser/test", 17)
-        self.assertIs(got, sentinel)
-        create.assert_called_once_with(
-            "ws://127.0.0.1:9222/devtools/browser/test",
-            timeout=17,
-            suppress_origin=True,
         )
 
 

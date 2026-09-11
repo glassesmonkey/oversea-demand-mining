@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """前置自检：Python 版本、依赖、CDP 连通、配置状态。跑一次就知道缺什么。
 
-用法：python3 scripts/check_deps.py
+用法：python3 scripts/check_deps.py [--base-url https://sim.3ue.co]
 """
+import argparse
 import os
 import shutil
 import sys
@@ -16,7 +17,10 @@ def line(ok, label, detail=""):
     return ok
 
 
-def main():
+def main(argv=None):
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--base-url", default=None)
+    args = parser.parse_args(argv)
     all_ok = True
     print("oversea-demand-mining 自检\n")
 
@@ -51,6 +55,9 @@ def main():
              "仅解 Turnstile/reCAPTCHA 时需要，可留空")
         if not s["exists"]:
             all_ok = False
+        import similarweb_source
+        base_url = similarweb_source.resolve_base_url(args.base_url)
+        line(True, "Similarweb 数据源", similarweb_source.source_host(base_url))
     except Exception as e:
         all_ok &= line(False, "config 读取", str(e))
 
@@ -58,8 +65,7 @@ def main():
     print("\n浏览器 CDP（可选，Similarweb/Guru/PPH 采集需要）:")
     try:
         import cdp
-        # 不能只看 /json/version；Chrome 150 可能 HTTP 可达但 WebSocket 因 Origin 403 失败。
-        ok, msg = cdp.probe(websocket=True)
+        ok, msg = cdp.probe()
         line(ok, f"CDP {cdp._default_port()}", msg if ok else msg + "（启动带 --remote-debugging-port 的 Chrome）")
     except Exception as e:
         line(False, "CDP 探测", str(e))

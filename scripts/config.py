@@ -83,6 +83,7 @@ def status():
         "capsolver_api_key": filled("capsolver_api_key"),
         "proxy_server": cfg.get("proxy_server") or None,
         "cdp_port": cfg.get("cdp_port", 9222),
+        "similarweb_base_url": cfg.get("similarweb_base_url") or None,
     }
 
 
@@ -94,6 +95,7 @@ if __name__ == "__main__":
     print(f"web_cafe_kd_token filled: {s['web_cafe_kd_token']}")
     print(f"capsolver_api_key filled: {s['capsolver_api_key']}")
     print(f"cdp_port: {s['cdp_port']}")
+    print(f"similarweb_base_url configured: {bool(s['similarweb_base_url'])}")
     if not s["exists"]:
         print("\n" + _hint(), file=sys.stderr)
         sys.exit(1)

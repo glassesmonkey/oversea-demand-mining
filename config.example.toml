@@ -24,3 +24,6 @@ capsolver_api_key = ""
 
 # 可选：CDP 端口，默认 9222。连的是用户已登录的真实 Chrome。
 # cdp_port = 9222
+
+# 可选：Similarweb UI 数据源。仅允许官方站或已审计镜像；也可逐次用 --base-url 覆盖。
+# similarweb_base_url = "https://sim.3ue.co"

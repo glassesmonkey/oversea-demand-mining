@@ -35,9 +35,23 @@ import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cdp import Tab
+from human_pacing import (
+    DEFAULT_MAX_DELAY_SECONDS,
+    DEFAULT_MIN_DELAY_SECONDS,
+    human_pause,
+    validate_delay_range,
+)
+from similarweb_source import (
+    activation_url,
+    build_hash_url,
+    require_matching_source,
+    resolve_base_url,
+    source_host,
+)
 
-URL = ("https://pro.similarweb.com/#/digitalsuite/acquisition/keyword/organic/"
-       "search/999/28d/overview_2?keyword={kw}")
+ROUTE = ("digitalsuite/acquisition/keyword/organic/search/999/28d/"
+         "overview_2?keyword={kw}")
+URL = build_hash_url("https://pro.similarweb.com", ROUTE)
 
 NUM = r"([\d.,]+[KMB]?|-)"
 DOMAIN_RE = re.compile(r"^[\w-]+(\.[\w-]+)*\.[a-z]{2,}(/\S*)?$", re.I)
@@ -112,20 +126,28 @@ def parse_overview(text):
     return d
 
 
-def collect(tab, kw, wait=45):
+def build_url(kw, base_url=None):
+    return build_hash_url(resolve_base_url(base_url), ROUTE.format(kw=urllib.parse.quote(kw)))
+
+
+def collect(tab, kw, wait=45, base_url=None):
     # 坑 1：先 about:blank 强制整页重载，防「规模」组件保留上一个词的值
     tab.goto("about:blank", wait=1.5)
-    tab.goto(URL.format(kw=urllib.parse.quote(kw)), wait=3)
+    selected_base = resolve_base_url(base_url)
+    url = build_url(kw, selected_base)
+    tab.goto(url, wait=3)
     hit = tab.wait_text(["规模", "Volume"], timeout=wait, settle=3)
-    if not hit:  # 一次重试（偶发慢渲染/限流）
-        print(f"  [{kw}] 渲染超时，重载重试一次", file=sys.stderr)
-        tab.goto("about:blank", wait=1.5)
-        tab.goto(URL.format(kw=urllib.parse.quote(kw)), wait=3)
-        tab.wait_text(["规模", "Volume"], timeout=wait, settle=3)
 
     text = tab.js("document.body ? document.body.innerText : ''", timeout=30) or ""
+    final_url = tab.js("location.href", timeout=20)
+    require_matching_source(final_url, selected_base)
     d = parse_overview(text)
     d["keyword"] = kw
+    d["url"] = url
+    d["final_url"] = final_url
+    d["source_base_url"] = selected_base
+    d["source_host"] = source_host(selected_base)
+    d["status"] = "rendered" if hit else "timeout_or_unrecognized"
     # 坑 2：无数据 ≠ 零量
     d["no_data"] = "volume" not in d or d.get("volume") is None
     if d["no_data"]:
@@ -140,7 +162,12 @@ def main():
     ap.add_argument("--file", help="关键词文件，每行一个")
     ap.add_argument("--out", help="落盘目录（每词一个 json；解析失败落 raw txt）")
     ap.add_argument("--wait", type=int, default=45, help="渲染等待上限秒数（默认 45）")
+    ap.add_argument("--base-url", help="Similarweb UI 来源：官方站或 https://sim.3ue.co")
+    ap.add_argument("--min-delay", type=float, default=DEFAULT_MIN_DELAY_SECONDS)
+    ap.add_argument("--max-delay", type=float, default=DEFAULT_MAX_DELAY_SECONDS)
     args = ap.parse_args()
+    base_url = resolve_base_url(args.base_url)
+    validate_delay_range(args.min_delay, args.max_delay)
 
     words = list(args.keywords)
     if args.file:
@@ -150,12 +177,12 @@ def main():
     if args.out:
         os.makedirs(args.out, exist_ok=True)
 
-    tab = Tab("https://pro.similarweb.com/", wait_after_create=8)
+    tab = Tab(activation_url(base_url), wait_after_create=8)
     results = []
     try:
         tab.enable()
-        for kw in words:
-            d, raw = collect(tab, kw, wait=args.wait)
+        for index, kw in enumerate(words):
+            d, raw = collect(tab, kw, wait=args.wait, base_url=base_url)
             results.append(d)
             flag = " ⚠️no_data(≠零量,需复核)" if d["no_data"] else ""
             print(f"{kw:36s} vol={d.get('volume')} sw_kd={d.get('sw_kd')} "
@@ -166,7 +193,11 @@ def main():
                           ensure_ascii=False, indent=1)
                 if not d["_raw_ok"]:  # 坑 5：解析失败落盘 raw 供人工核对
                     open(os.path.join(args.out, safe + ".raw.txt"), "w").write(raw[:8000])
-            time.sleep(2)
+            if d["status"] == "timeout_or_unrecognized":
+                raise SystemExit(f"Similarweb report stopped after first unrecognized body: {kw}")
+            if index + 1 < len(words):
+                delay = human_pause(args.min_delay, args.max_delay)
+                print(f"human pacing delay={delay:.3f}s", file=sys.stderr)
     finally:
         tab.close()  # 环境卫生：关掉自建 tab
 

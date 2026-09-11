@@ -1,0 +1,4 @@
+interface:
+  display_name: "海外需求挖掘"
+  short_description: "保存完整来源词表，按 SIM 规模与任务价值筛选海外需求候选"
+  default_prompt: "使用 $oversea-demand-mining，按增长榜与关键词流水线保存证据、粗筛和精筛；SaaS 核心词要求 SIM 规模至少 3000，重叠字段以 SIM 为准，SEM 只补意图和完整 SERP，输出有理由的候选建议。"
